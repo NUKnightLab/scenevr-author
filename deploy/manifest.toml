@@ -13,7 +13,9 @@ name = "scenevr"
 # Pinned: the app is on boto3/psycopg2 builds that still expect 3.9.
 python = "/home/apps/.pyenv/versions/3.9.23/bin/python"
 shared_files = [".env"]
-keep_releases = 5
+# Two: enough to roll back one release, without holding ~1 GB of venvs on a
+# host with 3.7 GB of RAM and a disk shared by every lab app (each venv ~190 MB).
+keep_releases = 2
 
 [build]
 commands = [
