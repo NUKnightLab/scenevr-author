@@ -1,0 +1,52 @@
+# labdeploy configuration for scenevr (scene.knightlab.com).
+#
+# The operations-side half -- which host this deploys to and which port it gets
+# -- lives in NUKnightLab/operations deploy/hosts.toml. A port may not be set
+# here; {port} below resolves from that registry.
+#
+# This replaces the legacy ansible gitdeploy config (config.common.yml,
+# config.prd.yml, playbook.*.yml, templates/scenevr.conf), which can be removed
+# once a labdeploy release is live.
+
+[app]
+name = "scenevr"
+# Pinned: the app is on boto3/psycopg2 builds that still expect 3.9.
+python = "/home/apps/.pyenv/versions/3.9.23/bin/python"
+shared_files = [".env"]
+keep_releases = 5
+
+[build]
+commands = [
+  "{python} -m venv .venv",
+  ".venv/bin/pip install --quiet --upgrade pip wheel",
+  ".venv/bin/pip install --quiet -r app/requirements-deploy.txt",
+]
+
+[[services]]
+name = "scenevr"
+# --chdir puts app/server on sys.path so `wsgi:application` imports. The default
+# unit template runs from {app_root}, which is two levels above the package, so
+# the app cannot be found without it.
+# --max-requests recycles workers to cap gradual memory growth.
+exec = ".venv/bin/gunicorn --chdir {app_root}/app/server -b :{port} --workers 2 --max-requests 200 --max-requests-jitter 50 wsgi:application"
+
+[web]
+domains = ["scene.knightlab.com", "stg-scene.knightlab.com"]
+client_max_body_size = "10M"
+# Own site file, not the default template: scenevr's assets are under app/static
+# rather than {app_root}/static, and the default's document-root approach cannot
+# express that without also exposing app/server/*.py and the OAuth client secret
+# next to them. See deploy/nginx.conf. Serving these off disk takes ~5 GB/month
+# of image traffic off gunicorn, which the legacy config sent through Python.
+nginx = "deploy/nginx.conf"
+
+[[files]]
+src = "deploy/systemd-resources.conf"
+dest = "/etc/systemd/system/scenevr.service.d/resources.conf"
+
+[healthcheck]
+# The app reports no build SHA, so only check that it answers.
+url = "http://127.0.0.1:{port}/"
+expect_sha = false
+retries = 5
+interval = 2.0

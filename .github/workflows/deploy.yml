@@ -1,0 +1,48 @@
+# Deploy scenevr via labdeploy. Deploy logic lives in NUKnightLab/operations
+# deploy/ and in this repo's deploy/manifest.toml, never here.
+#
+# scenevr has only a prd target, so there is deliberately no branch -> stg job
+# and no auto-deploy on push to master: production goes out on a tag or by
+# dispatch, matching how it was released under the old ansible deploy.
+#
+# Never add `pull_request`: that would run a contributor's branch on the deploy host.
+name: deploy
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      action: {type: choice, options: [deploy, rollback, restart], default: deploy}
+      ref: {type: string, default: "", description: "branch, tag, or commit (deploy only; default: this ref)"}
+      dry_run: {type: boolean, default: false}
+
+permissions:
+  contents: read
+  deployments: write
+
+jobs:
+  prd:
+    runs-on: [self-hosted, deployer]
+    environment: {name: prd, url: https://scene.knightlab.com}
+    concurrency: {group: deploy-scenevr-prd, cancel-in-progress: false}
+    timeout-minutes: 30
+    steps:
+      - name: labdeploy
+        env:
+          ACTION: ${{ github.event_name == 'workflow_dispatch' && inputs.action || 'deploy' }}
+          REF: ${{ github.event_name == 'workflow_dispatch' && (inputs.ref || github.ref_name) || github.ref_name }}
+          # A tag run deploys the commit that triggered it: the ref alone is resolved when
+          # the run starts, and by then the ref may have moved on. Dispatch runs deploy the ref.
+          SHA: ${{ github.event_name != 'workflow_dispatch' && github.sha || '' }}
+          TRIGGER: ${{ github.event_name == 'workflow_dispatch' && 'dispatch' || 'tag' }}
+          ACTOR: ${{ github.event_name == 'workflow_dispatch' && github.actor || '' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true && '--dry' || '' }}
+        run: |
+          set -euo pipefail
+          case "$ACTION" in
+            deploy)   labdeploy deploy   scenevr --env prd --ref "$REF" ${SHA:+--sha "$SHA"} --trigger "$TRIGGER" ${ACTOR:+--actor "$ACTOR"} --run-url "$RUN_URL" $DRY ;;
+            rollback) labdeploy rollback scenevr --env prd --trigger dispatch --actor "$ACTOR" --run-url "$RUN_URL" $DRY ;;
+            restart)  labdeploy restart  scenevr --env prd $DRY ;;
+          esac
